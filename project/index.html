@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 졸음 및 자리비움 감지 시스템</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+
+<style>
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+    font-family:'Pretendard', -apple-system, sans-serif;
+}
+
+body{
+    background:#f8fafc;
+    color:#1e293b;
+    padding: 20px;
+}
+
+.container{
+    max-width:1100px;
+    margin:auto;
+}
+
+header{
+    text-align:center;
+    margin-bottom:35px;
+}
+
+header h1{
+    color:#1e40af;
+    font-size: 2.2rem;
+    margin-bottom:10px;
+}
+
+header p {
+    color: #64748b;
+}
+
+.main{
+    display:grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap:30px;
+}
+
+.card{
+    background:white;
+    border-radius:24px;
+    padding:25px;
+    box-shadow:0 10px 25px rgba(0,0,0,.05);
+    border: 1px solid #e2e8f0;
+}
+
+.card h2 {
+    font-size: 1.3rem;
+    margin-bottom: 20px;
+    color: #334155;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+#webcam-container {
+    position: relative;
+    width: 100%;
+    padding-bottom: 75%; /* 4:3 비율 유지 */
+    background: #000;
+    border-radius: 16px;
+    overflow: hidden;
+}
+
+#webcam-container canvas{
+    position: absolute;
+    top: 0;
+    left: 0;
+    width:100% !important;
+    height:100% !important;
+    object-fit: cover;
+}
+
+.status-item{
+    margin-bottom:20px;
+}
+
+.status-label {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    font-weight: 600;
+    font-size: 0.95rem;
+}
+
+.bar{
+    width:100%;
+    height:20px;
+    background:#f1f5f9;
+    border-radius:10px;
+    overflow:hidden;
+}
+
+.fill{
+    height:100%;
+    width:0%;
+    transition: width .2s ease-out;
+}
+
+.concentration{ background:#10b981; }
+.drowsiness{ background:#ef4444; }
+.background{ background:#f59e0b; }
+
+#result{
+    font-size:26px;
+    font-weight:800;
+    text-align:center;
+    margin-top:25px;
+    padding: 15px;
+    border-radius: 12px;
+    background: #f8fafc;
+}
+
+#timer{
+    text-align:center;
+    margin-top:15px;
+    font-size:18px;
+    color: #64748b;
+    font-weight: 500;
+    min-height: 27px;
+}
+
+/* 상단 알림 바 (자리비움용) */
+#topAlert {
+    position: fixed;
+    top: -100px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #f59e0b;
+    color: white;
+    padding: 15px 40px;
+    border-radius: 30px;
+    font-weight: bold;
+    font-size: 18px;
+    box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+    transition: top 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    z-index: 10000;
+}
+#topAlert.show { top: 30px; }
+
+/* 졸음 전체 화면 경고 */
+#alertScreen{
+    position:fixed;
+    inset:0;
+    display:none;
+    justify-content:center;
+    align-items:center;
+    z-index:9999;
+    font-size:70px;
+    font-weight:900;
+    animation:blink .5s infinite;
+}
+
+@keyframes blink{
+    0% { background: rgba(0,0,0,0.95); color: #ff0055; }
+    50% { background: rgba(255,0,85,0.95); color: #fff; }
+    100% { background: rgba(0,0,0,0.95); color: #ff0055; }
+}
+
+@media(max-width:900px){
+    .main{ grid-template-columns:1fr; }
+}
+</style>
+</head>
+
+<body>
+
+<div id="alertScreen">⚠ 졸음 감지! 깨어나세요! ⚠</div>
+
+<div id="topAlert" id="awayAlert">⚠ 자리 비움 상태가 지속되고 있습니다!</div>
+
+<div class="container">
+    <header>
+        <h1>AI 스마트 졸음 방지 시스템</h1>
+        <p>웹캠을 통해 사용자의 집중 · 졸음 · 자리비움 상태를 실시간 안전 분석합니다.</p>
+    </header>
+
+    <div class="main">
+        <div class="card">
+            <h2>📹 실시간 웹캠 화면</h2>
+            <div id="webcam-container"></div>
+        </div>
+
+        <div class="card">
+            <h2>📊 실시간 상태 분석</h2>
+            <div class="status">
+                <div class="status-item">
+                    <div class="status-label"><span>🟢 집중</span><span id="cPer">0%</span></div>
+                    <div class="bar"><div id="cBar" class="fill concentration"></div></div>
+                </div>
+                <div class="status-item">
+                    <div class="status-label"><span>🔴 졸음</span><span id="dPer">0%</span></div>
+                    <div class="bar"><div id="dBar" class="fill drowsiness"></div></div>
+                </div>
+                <div class="status-item">
+                    <div class="status-label"><span>🟡 배경 (자리비움)</span><span id="bPer">0%</span></div>
+                    <div class="bar"><div id="bBar" class="fill background"></div></div>
+                </div>
+            </div>
+
+            <div id="result">모델 로딩 중...</div>
+            <div id="timer"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+// 티쳐블 머신 모델 경로 (대소문자 불일치 방지를 위해 아래 로직에서 .toLowerCase() 처리함)
+const URL = "./"; 
+
+let model, webcam;
+let drowsyStart = null;
+let backgroundStart = null;
+let audioCtx = null;
+
+// 경고음 발생 함수 (오디오 파일 없이 브라우저 비프음 재생)
+function playWarningSound(frequency = 440, duration = 0.3) {
+    try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(frequency, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.5, audioCtx.currentTime); // 볼륨 50%
+        
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    } catch(e) {
+        console.log("오디오 재생 재생 에러 (사용자 인터랙션 필요):", e);
+    }
+}
+
+async function init() {
+    const modelURL = URL + "model.json";
+    const metadataURL = URL + "metadata.json";
+
+    try {
+        model = await tmImage.load(modelURL, metadataURL);
+        
+        // 4:3 비율의 반응형 웹캠 객체 생성
+        webcam = new tmImage.Webcam(400, 300, true);
+        await webcam.setup();
+        await webcam.play();
+
+        document.getElementById("result").innerText = "분석 시작됨";
+        document.getElementById("webcam-container").appendChild(webcam.canvas);
+        
+        window.requestAnimationFrame(loop);
+    } catch (error) {
+        document.getElementById("result").innerText = "로딩 실패 (웹캠 권한 및 모델 경로 확인)";
+        console.error(error);
+    }
+}
+
+async function loop() {
+    webcam.update();
+    await predict();
+    window.requestAnimationFrame(loop);
+}
+
+async function predict() {
+    const prediction = await model.predict(webcam.canvas);
+
+    let concentration = 0;
+    let drowsiness = 0;
+    let background = 0;
+
+    // 대소문자 실수를 방지하기 위해 단어를 모두 소문자로 변환하여 비교 (.toLowerCase())
+    prediction.forEach(p => {
+        const className = p.className.toLowerCase();
+        if(className === "concentration") concentration = p.probability;
+        if(className === "drowsiness")    drowsiness = p.probability;
+        if(className === "background")    background = p.probability;
+    });
+
+    // UI 퍼센트 텍스트 및 바 업데이트
+    updateUI("c", concentration);
+    updateUI("d", drowsiness);
+    updateUI("b", background);
+
+    let resultText = "";
+    const alertScreen = document.getElementById("alertScreen");
+    const topAlert = document.getElementById("topAlert");
+    const timerDiv = document.getElementById("timer");
+
+    // 1. 집중 상태 판별
+    if(concentration > drowsiness && concentration > background){
+        resultText = "🟢 집중 상태";
+        drowsyStart = null;
+        backgroundStart = null;
+        
+        alertScreen.style.display = "none";
+        topAlert.classList.remove("show");
+        timerDiv.innerText = "";
+    }
+    // 2. 졸음 상태 판별 (확률 70% 이상)
+    else if(drowsiness >= 0.7){
+        resultText = `🔴 졸음 감지 (${(drowsiness*100).toFixed(0)}%)`;
+        backgroundStart = null;
+        topAlert.classList.remove("show");
+
+        if(!drowsyStart) drowsyStart = Date.now();
+        let elapsed = (Date.now() - drowsyStart) / 1000;
+
+        timerDiv.innerText = `졸음 지속 시간 : ${elapsed.toFixed(1)}초`;
+
+        if(elapsed >= 5){ // 5초 이상 졸 시 경고 (기존 6초에서 소리 연동을 위해 5초로 최적화)
+            alertScreen.style.display = "flex";
+            // 0.5초마다 삐- 소리 재생 (진동 효과음)
+            if(Math.floor(elapsed * 2) % 2 === 0) {
+                playWarningSound(600, 0.15); 
+            }
+        }
+    }
+    // 3. 자리 비움 상태 판별 (확률 70% 이상)
+    else if(background >= 0.7){
+        resultText = "🟡 자리 비움 상태";
+        drowsyStart = null;
+        alertScreen.style.display = "none";
+
+        if(!backgroundStart) backgroundStart = Date.now();
+        let elapsed = (Date.now() - backgroundStart) / 1000;
+
+        timerDiv.innerText = `자리 비움 시간 : ${elapsed.toFixed(1)}초`;
+
+        if(elapsed >= 10){
+            // 기존 중단되는 alert() 대신 상단 알림바 팝업 노출 (시스템 중단 없음)
+            topAlert.classList.add("show");
+            // 2초마다 가벼운 경고음
+            if(Math.floor(elapsed) % 2 === 0) {
+                playWarningSound(440, 0.1);
+            }
+        }
+    }
+
+    document.getElementById("result").innerText = resultText;
+}
+
+// UI 변경 간소화 헬퍼 함수
+function updateUI(prefix, value) {
+    const percentage = (value * 100).toFixed(0) + "%";
+    document.getElementById(prefix + "Bar").style.width = percentage;
+    document.getElementById(prefix + "Per").innerText = percentage;
+}
+
+// 첫 클릭 시 오디오 컨텍스트 활성화를 유도하기 위해 body 클릭 이벤트 추가
+document.body.addEventListener('click', () => {
+    if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+});
+
+init();
+</script>
+
+</body>
+</html>
